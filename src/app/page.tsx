@@ -101,6 +101,47 @@ function sortBooks(a: BookItem, b: BookItem) {
   return String(a.id).localeCompare(String(b.id), "vi");
 }
 
+const GENRE_GROUPS: Record<string, string[]> = {
+  "Tiên Hiệp": ["tiên hiệp", "truyện tiên hiệp", "tiên đạo", "thần tiên", "tiên nhân"],
+  "Tu Tiên": ["tu tiên", "truyện tu tiên", "tu luyện", "truyện tu luyện", "tu chân", "truyện tu chân", "tu sĩ", "tu hành", "tu vi", "tông môn", "phi thăng", "trường sinh", "đạo sĩ", "đạo học"],
+  "Huyền Huyễn": ["huyền huyễn", "truyện huyền huyễn", "huyền ảo", "huyền thoại", "kỳ ảo", "giả tưởng", "thần thoại", "truyền thuyết", "thần linh", "thần thánh", "phép thuật", "dị năng", "siêu nhiên"],
+  "Kiếm Hiệp": ["kiếm hiệp", "truyện kiếm hiệp", "võ hiệp", "truyện võ", "truyện kiếm", "giang hồ", "võ đạo", "võ lâm", "kiếm thuật", "thần công", "đạo hiệp"],
+  "Đô Thị": ["đô thị", "hiện đại", "đời sống", "cuộc sống"],
+  "Tình Cảm": ["tình cảm", "tình yêu", "truyện tình", "ngôn tình", "gia đình", "lãng mạn", "hôn nhân"],
+  "Lịch Sử": ["lịch sử", "cổ đại", "dã sử"],
+  "Khoa Huyễn": ["khoa huyễn", "khoa học", "viễn tưởng", "khoa học viễn tưởng", "công nghệ", "vũ trụ"],
+  "Hệ Thống": ["hệ thống"],
+  "Xuyên Không": ["xuyên không", "xuyên nhanh", "xuyên việt"],
+  "Trọng Sinh": ["trọng sinh", "trùng sinh"],
+  "Dị Giới": ["dị giới"],
+  "Mạt Thế": ["mạt thế", "tận thế"],
+  "Hài Hước": ["hài hước", "hài", "truyện hài"],
+  "Phiêu Lưu": ["phiêu lưu", "hành động", "hành trình", "thám hiểm"],
+  "Quân Sự": ["quân sự", "chiến tranh", "chiến trận"],
+  "Linh Dị": ["linh dị", "kinh dị", "kinh hoàng", "huyền bí", "bí ẩn", "âm dương", "quỷ dị"],
+  "Trinh Thám": ["trinh thám", "điều tra", "truyện trinh thám"],
+  "Võng Du": ["võng du", "game", "trò chơi"],
+};
+
+function normalizeGenre(value: string) {
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/đ/gi, "d").toLowerCase().trim();
+}
+
+const GENRE_ALIASES = new Map(
+  Object.entries(GENRE_GROUPS).flatMap(([group, aliases]) => aliases.map(alias => [normalizeGenre(alias), group] as const))
+);
+
+function bookGenres(value: string): string[] {
+  const groups = value.split(/[,;|]/).map(tag => GENRE_ALIASES.get(normalizeGenre(tag))).filter((group): group is string => !!group);
+  return groups.length ? Array.from(new Set(groups)) : ["Khác"];
+}
+
+function sortBooksById(a: BookItem, b: BookItem) {
+  const aId = Number(String(a.id).replace(/^new-/, ""));
+  const bId = Number(String(b.id).replace(/^new-/, ""));
+  return aId - bId || (typeof a.id === "number" ? -1 : 1) - (typeof b.id === "number" ? -1 : 1);
+}
+
 function recommendationBookId(id: number | string): number | null {
   const match = String(id).match(/^(?:new-)?(\d+)$/);
   return match ? Number(match[1]) : null;
@@ -150,7 +191,7 @@ async function getD1Books() {
 export default async function Home({
   searchParams,
 }: {
-  searchParams?: { page?: string };
+  searchParams?: { page?: string; q?: string; genre?: string };
 }) {
   const requestedPage = Math.max(1, Number(searchParams?.page || "1") || 1);
   const [supabaseBooks, d1Books] = await Promise.all([
@@ -158,12 +199,28 @@ export default async function Home({
     getD1Books(),
   ]);
 
-  const searchBooks = [...supabaseBooks.map(mapBook), ...d1Books.map(mapD1Book)].sort(sortBooks);
+  const allBooks = [...supabaseBooks.map(mapBook), ...d1Books.map(mapD1Book)].sort(sortBooks);
+  const presentGenres = new Set(allBooks.flatMap(book => bookGenres(book.genres)));
+  const genres = [
+    ...[...Object.keys(GENRE_GROUPS), "Khác"].filter(group => presentGenres.has(group)),
+    "Hoàn thành",
+    "Đang ra",
+  ];
+  const selectedGenre = genres.find(group => normalizeGenre(group) === normalizeGenre(searchParams?.genre || "")) || "";
+  const searchBooks = selectedGenre
+    ? allBooks.filter(book =>
+        selectedGenre === "Hoàn thành" || selectedGenre === "Đang ra"
+          ? normalizeGenre(book.status) === normalizeGenre(selectedGenre)
+          : bookGenres(book.genres).includes(selectedGenre)
+      ).sort(sortBooksById)
+    : allBooks;
   const totalCount = searchBooks.length;
-  const offset = (requestedPage - 1) * BOOKS_PER_PAGE;
+  const totalPages = Math.max(1, Math.ceil(totalCount / BOOKS_PER_PAGE));
+  const currentPage = Math.min(requestedPage, totalPages);
+  const offset = (currentPage - 1) * BOOKS_PER_PAGE;
   const books = searchBooks.slice(offset, offset + BOOKS_PER_PAGE);
   const rotation = Math.floor((Date.now() + 7 * 60 * 60 * 1000) / (48 * 60 * 60 * 1000));
-  const recommendations = searchBooks
+  const recommendations = allBooks
     .filter((book) => {
       const id = recommendationBookId(book.id);
       return id !== null && id > 60
@@ -177,11 +234,14 @@ export default async function Home({
     .sort((a, b) => a.score - b.score || String(a.book.id).localeCompare(String(b.book.id)))
     .slice(0, 5)
     .map(({ book }) => book);
-  const totalViewCount = searchBooks.reduce((sum, book) => sum + (book.viewCount || 0), 0);
-  const totalPages = Math.max(1, Math.ceil(totalCount / BOOKS_PER_PAGE));
+  const totalViewCount = allBooks.reduce((sum, book) => sum + (book.viewCount || 0), 0);
 
   if (totalCount > 0 && requestedPage > totalPages) {
-    redirect(totalPages === 1 ? "/" : `/?page=${totalPages}`);
+    const params = new URLSearchParams();
+    if (selectedGenre) params.set("genre", selectedGenre);
+    if (searchParams?.q?.trim()) params.set("q", searchParams.q.trim());
+    if (totalPages > 1) params.set("page", String(totalPages));
+    redirect(params.size ? `/?${params}` : "/");
   }
 
   const siteUrl = getSiteUrl();
@@ -228,7 +288,7 @@ export default async function Home({
 
       <RecentReading />
 
-      {requestedPage === 1 && recommendations.length > 0 && (
+      {!selectedGenre && currentPage === 1 && !searchParams?.q?.trim() && recommendations.length > 0 && (
         <DailyBookPicks books={recommendations} />
       )}
 
@@ -250,7 +310,9 @@ export default async function Home({
             genres: book.genres,
             sourceType: book.sourceType,
           }))}
-          currentPage={requestedPage}
+          currentPage={currentPage}
+          genres={genres}
+          selectedGenre={selectedGenre}
           totalPages={totalPages}
           totalCount={totalCount}
           pageSize={BOOKS_PER_PAGE}

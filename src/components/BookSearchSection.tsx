@@ -24,6 +24,8 @@ interface BookSearchSectionProps {
   totalPages: number;
   totalCount: number;
   pageSize: number;
+  genres: string[];
+  selectedGenre: string;
 }
 
 function normalizeSearchText(value: string) {
@@ -53,8 +55,11 @@ function getPageNumbers(currentPage: number, totalPages: number) {
     .sort((a, b) => a - b);
 }
 
-function pageHref(page: number) {
-  return page <= 1 ? "/" : `/?page=${page}`;
+function pageHref(page: number, genre: string) {
+  const params = new URLSearchParams();
+  if (genre) params.set("genre", genre);
+  if (page > 1) params.set("page", String(page));
+  return params.size ? `/?${params}` : "/";
 }
 
 export default function BookSearchSection({
@@ -64,6 +69,8 @@ export default function BookSearchSection({
   totalPages,
   totalCount,
   pageSize,
+  genres,
+  selectedGenre,
 }: BookSearchSectionProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -71,11 +78,16 @@ export default function BookSearchSection({
 
   const [inputValue, setInputValue] = useState(urlQuery);
   const [query, setQuery] = useState(urlQuery);
+  const [draftGenre, setDraftGenre] = useState(selectedGenre);
 
   useEffect(() => {
     setInputValue(urlQuery);
     setQuery(urlQuery);
   }, [urlQuery]);
+
+  useEffect(() => {
+    setDraftGenre(selectedGenre);
+  }, [selectedGenre]);
 
   const searchableBooks = useMemo(
     () => searchBooks.map((book) => ({ book, searchContent: getSearchContent(book) })),
@@ -97,20 +109,44 @@ export default function BookSearchSection({
     event.preventDefault();
     setQuery(inputValue);
     if (inputValue.trim()) {
-      router.push(`/?q=${encodeURIComponent(inputValue.trim())}`);
+      router.push(`/?${new URLSearchParams({ ...(selectedGenre ? { genre: selectedGenre } : {}), q: inputValue.trim() })}`);
     } else {
-      router.push("/");
+      router.push(pageHref(1, selectedGenre));
     }
   }
 
   function clearSearch() {
     setInputValue("");
     setQuery("");
-    router.push("/");
+    router.push(pageHref(1, selectedGenre));
   }
 
   return (
     <section>
+      <form
+        className="mb-5 flex flex-wrap items-center gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
+          const params = new URLSearchParams();
+          if (draftGenre) params.set("genre", draftGenre);
+          if (query.trim()) params.set("q", query.trim());
+          router.push(params.size ? `/?${params}` : "/");
+        }}
+      >
+        <label htmlFor="genre-filter" className="text-sm font-bold text-[#26211C]">Tìm kiếm truyện theo thể loại hoặc trạng thái</label>
+        <select
+          id="genre-filter"
+          value={draftGenre}
+          onChange={(event) => setDraftGenre(event.target.value)}
+          className="h-10 min-w-0 w-48 max-w-full rounded-md border border-[#D8CDBB] bg-[#FBFAF7] px-3 text-sm font-semibold text-[#2C2825] outline-none focus:border-[#B99654] focus:ring-2 focus:ring-[#B99654]/20"
+        >
+          <option value="">Tất cả thể loại</option>
+          {genres.map((genre) => <option key={genre} value={genre}>{genre}</option>)}
+        </select>
+        <button type="submit" className="h-10 rounded-md bg-[#2C2825] px-4 text-sm font-semibold text-white transition hover:bg-[#4A443A] focus:outline-none focus:ring-2 focus:ring-[#B99654]/40">
+          Tìm
+        </button>
+      </form>
       <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
         <div className="flex items-center gap-3 border-l-2 border-[#B99654] pl-3">
           <h2 className="text-base font-bold text-[#26211C] tracking-wide">
@@ -171,7 +207,7 @@ export default function BookSearchSection({
         <nav className="mt-8 flex flex-wrap items-center justify-center gap-2" aria-label="Phân trang truyện">
           {currentPage > 1 && (
             <Link
-              href={pageHref(currentPage - 1)}
+              href={pageHref(currentPage - 1, selectedGenre)}
               className="inline-flex h-9 items-center rounded-md border border-[#D8CDBB] bg-[#FBFAF7] px-3 text-sm font-semibold text-[#5C5449] transition hover:border-[#B99654] hover:text-[#7A5B1E]"
             >
               Trước
@@ -186,7 +222,7 @@ export default function BookSearchSection({
               <span key={page} className="flex items-center gap-2">
                 {showGap && <span className="text-sm text-[#8C8373]">...</span>}
                 <Link
-                  href={pageHref(page)}
+                  href={pageHref(page, selectedGenre)}
                   aria-current={page === currentPage ? "page" : undefined}
                   className={`inline-flex h-9 min-w-9 items-center justify-center rounded-md border px-3 text-sm font-semibold transition ${
                     page === currentPage
@@ -202,7 +238,7 @@ export default function BookSearchSection({
 
           {currentPage < totalPages && (
             <Link
-              href={pageHref(currentPage + 1)}
+              href={pageHref(currentPage + 1, selectedGenre)}
               className="inline-flex h-9 items-center rounded-md border border-[#D8CDBB] bg-[#FBFAF7] px-3 text-sm font-semibold text-[#5C5449] transition hover:border-[#B99654] hover:text-[#7A5B1E]"
             >
               Sau

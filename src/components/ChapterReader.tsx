@@ -8,6 +8,7 @@ import AdsterraBanner4 from './AdsterraBanner4';
 import AdsterraNativeBanner from './AdsterraNativeBanner';
 import BookComments from './BookComments';
 import { getBookPath, getChapterPath } from '@/lib/seo';
+import { recordChapterOpen } from '@/lib/viewEvents';
 
 interface ChapterReaderProps {
   bookId: number | string;
@@ -29,8 +30,7 @@ interface ChapterNavItem {
 const RECENT_READING_KEY = 'tang-kinh-cac:recent-reading';
 const RECENT_READING_LIMIT = 2;
 const TOC_PAGE_SIZE = 100;
-const VIEW_TRACKING_KEY = 'tien-hiep-lau:tracked-book-views';
-const VIEW_TRACKING_INTERVAL_MS = 30 * 60 * 1000;
+const READER_SETTINGS_KEY = 'tien-hiep-lau:reader-settings';
 
 export default function ChapterReader({
   bookId,
@@ -43,8 +43,48 @@ export default function ChapterReader({
   chapterCount,
 }: ChapterReaderProps) {
   const pathname = usePathname();
-  const [fontSize, setFontSize] = useState<number>(19); // Default 19px for super comfortable reading
+  const [fontSize, setFontSize] = useState<number>(18); // Default 18px for reading
   const [theme, setTheme] = useState<'parchment' | 'dark' | 'white'>('parchment');
+
+
+  useEffect(() => {
+    const body = document.body;
+    const previousBackgroundColor = body.style.backgroundColor;
+    const previousBackgroundImage = body.style.backgroundImage;
+    body.style.backgroundColor = theme === 'dark' ? '#181D27' : theme === 'white' ? '#FFFFFF' : '#F7F0E4';
+    body.style.backgroundImage = 'none';
+
+    return () => {
+      body.style.backgroundColor = previousBackgroundColor;
+      body.style.backgroundImage = previousBackgroundImage;
+    };
+  }, [theme]);
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(READER_SETTINGS_KEY);
+      if (!saved) return;
+      const settings = JSON.parse(saved);
+      if (Number.isInteger(settings.fontSize) && settings.fontSize >= 12 && settings.fontSize <= 28) {
+        setFontSize(settings.fontSize);
+      }
+      if (settings.theme === 'parchment' || settings.theme === 'white' || settings.theme === 'dark') {
+        setTheme(settings.theme);
+      }
+    } catch {
+      // Keep defaults when storage is unavailable or contains invalid data.
+    }
+  }, []);
+
+  function updateReaderSettings(nextFontSize: number, nextTheme: 'parchment' | 'dark' | 'white') {
+    setFontSize(nextFontSize);
+    setTheme(nextTheme);
+    try {
+      window.sessionStorage.setItem(READER_SETTINGS_KEY, JSON.stringify({ fontSize: nextFontSize, theme: nextTheme }));
+    } catch {
+      // Reading controls still work when session storage is unavailable.
+    }
+  }
   const [loadingChapter, setLoadingChapter] = useState<number | null>(null);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [showToc, setShowToc] = useState(false);
@@ -56,6 +96,20 @@ export default function ChapterReader({
   const [tocSearchResults, setTocSearchResults] = useState<ChapterNavItem[] | null>(null);
   const [tocSearchLoading, setTocSearchLoading] = useState(false);
   const trackedViewKey = useRef('');
+  const [showAdBlockNotice, setShowAdBlockNotice] = useState(false);
+  const [adNoticeSeconds, setAdNoticeSeconds] = useState(30);
+  const adGateCheckedRef = useRef(false);
+  const failedAdsRef = useRef<Record<string, boolean>>({});
+  const maybeShowAdBlockNotice = () => {
+    if (!adGateCheckedRef.current && Object.keys(failedAdsRef.current).length >= 1) {
+      adGateCheckedRef.current = true;
+      setShowAdBlockNotice(true);
+    }
+  };
+  const recordAdFailure = (adId: string) => {
+    failedAdsRef.current = { ...failedAdsRef.current, [adId]: true };
+    maybeShowAdBlockNotice();
+  };
 
   const bookPath = getBookPath({ id: bookId, title: bookTitle });
   const prevHref = prevNum ? getChapterPath({ id: bookId, title: bookTitle }, prevNum) : null;
@@ -87,38 +141,7 @@ export default function ChapterReader({
     const viewKey = `${bookId}:${chapterNumber}`;
     if (trackedViewKey.current === viewKey) return;
     trackedViewKey.current = viewKey;
-
-    const timeout = window.setTimeout(() => {
-      try {
-        const raw = window.localStorage.getItem(VIEW_TRACKING_KEY);
-        const tracked = raw ? JSON.parse(raw) : {};
-        const lastTrackedAt = Number(tracked?.[bookId] || 0);
-        if (Date.now() - lastTrackedAt < VIEW_TRACKING_INTERVAL_MS) return;
-      } catch {
-        // Continue tracking even when localStorage is unavailable.
-      }
-
-      fetch(`/api/books/${bookId}/views`, {
-        method: 'POST',
-        keepalive: true,
-      }).then((response) => {
-        if (!response.ok) return;
-        try {
-          const raw = window.localStorage.getItem(VIEW_TRACKING_KEY);
-          const tracked = raw ? JSON.parse(raw) : {};
-          window.localStorage.setItem(
-            VIEW_TRACKING_KEY,
-            JSON.stringify({ ...tracked, [bookId]: Date.now() })
-          );
-        } catch {
-          // The view was recorded even if localStorage cannot persist the timestamp.
-        }
-      }).catch(() => {
-        // View tracking should never interrupt reading.
-      });
-    }, 10_000);
-
-    return () => window.clearTimeout(timeout);
+    recordChapterOpen(bookId);
   }, [bookId, chapterNumber]);
 
   useEffect(() => {
@@ -128,6 +151,34 @@ export default function ChapterReader({
     setTocSearchResults(null);
     setTocPage(Math.max(0, Math.floor((chapterNumber - 1) / TOC_PAGE_SIZE)));
   }, [chapterNumber, pathname]);
+
+  useEffect(() => {
+    adGateCheckedRef.current = false;
+    failedAdsRef.current = {};
+    setShowAdBlockNotice(false);
+  }, [chapterNumber, pathname]);
+
+  useEffect(() => {
+    const isLocal = window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1';
+    const shouldSimulate = new URLSearchParams(window.location.search).get('testAdBlock') === '1';
+    if (isLocal && shouldSimulate) setShowAdBlockNotice(true);
+  }, [chapterNumber, pathname]);
+
+  useEffect(() => {
+    if (!showAdBlockNotice) return;
+    setAdNoticeSeconds(30);
+    const interval = window.setInterval(() => {
+      setAdNoticeSeconds((seconds) => {
+        if (seconds <= 1) {
+          window.clearInterval(interval);
+          setShowAdBlockNotice(false);
+          return 0;
+        }
+        return seconds - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(interval);
+  }, [showAdBlockNotice]);
 
   useEffect(() => {
     if (!showToc || tocCache[tocPage]) return;
@@ -254,11 +305,11 @@ export default function ChapterReader({
   const getThemeClass = () => {
     switch (theme) {
       case 'dark':
-        return 'bg-[#181D27] text-[#D8D2C5] border-[#2C3446] shadow-[0_10px_28px_rgba(10,12,18,0.22)]';
+        return 'bg-[#181D27] text-[#D8D2C5]';
       case 'white':
-        return 'bg-white text-[#1A1A1A] border-gray-200 shadow-[0_10px_26px_rgba(66,52,35,0.06)]';
+        return 'bg-white text-[#1A1A1A]';
       default:
-        return 'bg-[#F7F0E4] text-[#2C2825] border-[#D5BD8C] shadow-[0_10px_30px_rgba(66,52,35,0.08)]';
+        return 'bg-[#F7F0E4] text-[#2C2825]';
     }
   };
 
@@ -283,10 +334,15 @@ export default function ChapterReader({
       <Link
         href={href}
         prefetch={false}
-        onClick={() => {
+        onClick={(event) => {
+          if (showAdBlockNotice) {
+            event.preventDefault();
+            return;
+          }
           onNavigate?.();
           setLoadingChapter(targetChapter);
         }}
+        aria-disabled={showAdBlockNotice || undefined}
         aria-busy={isLoading}
         className={`px-4 py-2 rounded-md text-[#5C5449] transition-all border border-[#C69C4E]/25 min-w-[118px] text-center shadow-sm ${
           isLoading
@@ -367,7 +423,7 @@ export default function ChapterReader({
         <div className="flex items-center gap-2">
           <span className="text-[#A69C88]">Cỡ chữ:</span>
           <button
-            onClick={() => setFontSize((prev) => Math.max(15, prev - 2))}
+            onClick={() => updateReaderSettings(Math.max(12, fontSize - 1), theme)}
             className="w-7 h-7 rounded bg-[#342E27] hover:bg-[#C69C4E] hover:text-[#181D27] font-bold transition-all"
             title="Giảm cỡ chữ"
           >
@@ -375,7 +431,7 @@ export default function ChapterReader({
           </button>
           <span className="font-bold text-[#D8B45F] w-6 text-center">{fontSize}</span>
           <button
-            onClick={() => setFontSize((prev) => Math.min(28, prev + 2))}
+            onClick={() => updateReaderSettings(Math.min(28, fontSize + 1), theme)}
             className="w-7 h-7 rounded bg-[#342E27] hover:bg-[#C69C4E] hover:text-[#181D27] font-bold transition-all"
             title="Tăng cỡ chữ"
           >
@@ -387,7 +443,7 @@ export default function ChapterReader({
         <div className="flex items-center gap-2">
           <span className="text-[#A69C88]">Nền:</span>
           <button
-            onClick={() => setTheme('parchment')}
+            onClick={() => updateReaderSettings(fontSize, 'parchment')}
             className={`px-2.5 py-1 rounded border text-[11px] font-medium transition-all ${
               theme === 'parchment' ? 'bg-[#F4EFE6] text-[#2C2825] border-[#C69C4E]' : 'bg-[#342E27] text-[#B8AE9C] border-transparent'
             }`}
@@ -395,7 +451,7 @@ export default function ChapterReader({
             Giấy Cổ
           </button>
           <button
-            onClick={() => setTheme('white')}
+            onClick={() => updateReaderSettings(fontSize, 'white')}
             className={`px-2.5 py-1 rounded border text-[11px] font-medium transition-all ${
               theme === 'white' ? 'bg-white text-black border-white' : 'bg-[#342E27] text-[#B8AE9C] border-transparent'
             }`}
@@ -403,7 +459,7 @@ export default function ChapterReader({
             Sáng
           </button>
           <button
-            onClick={() => setTheme('dark')}
+            onClick={() => updateReaderSettings(fontSize, 'dark')}
             className={`px-2.5 py-1 rounded border text-[11px] font-medium transition-all ${
               theme === 'dark' ? 'bg-[#181D27] text-[#D4AF37] border-[#D4AF37]' : 'bg-[#342E27] text-[#B8AE9C] border-transparent'
             }`}
@@ -524,7 +580,7 @@ export default function ChapterReader({
       )}
 
       {/* Main Chapter Title & Reading Content */}
-      <div className={`p-6 md:p-12 rounded-lg border transition-all duration-300 ${getThemeClass()}`}>
+      <div className={`p-4 md:p-12 transition-all duration-300 ${getThemeClass()}`}>
         <h1 className="text-2xl md:text-3xl font-bold text-center mb-8 pb-4 border-b border-current/15 leading-snug font-serif-reading">
           {chapterTitle}
         </h1>
@@ -547,7 +603,7 @@ export default function ChapterReader({
                   dangerouslySetInnerHTML={{ __html: firstThird }}
                 />
                 {/* Banner 1 — ~1/3 mark */}
-                <AdsterraBanner className="my-8 py-4 border-y border-current/10" />
+                <AdsterraBanner onLoadError={() => recordAdFailure('banner-one')} className="my-8 py-4 border-y border-current/10" />
                 {/* Middle 1/3 */}
                 <div
                   className="reading-prose font-serif-reading leading-relaxed whitespace-pre-wrap tracking-normal"
@@ -555,7 +611,7 @@ export default function ChapterReader({
                   dangerouslySetInnerHTML={{ __html: middleThird }}
                 />
                 {/* Banner 2 — ~2/3 mark */}
-                <AdsterraBanner4 rootMarginPx={1750} className="my-8 py-4 border-y border-current/10" />
+                <AdsterraBanner4 onLoadError={() => recordAdFailure('banner-two')} rootMarginPx={1750} className="my-8 py-4 border-y border-current/10" />
                 {/* Final 1/3 */}
                 <div
                   className="reading-prose font-serif-reading leading-relaxed whitespace-pre-wrap tracking-normal"
@@ -594,7 +650,21 @@ export default function ChapterReader({
       />
 
       {/* Native Banner positioned after comments */}
-      <AdsterraNativeBanner className="my-2" />
+      <AdsterraNativeBanner onLoadError={() => recordAdFailure('native')} className="my-2" />
+      {showAdBlockNotice && (
+        <div className="fixed inset-0 z-[100] flex items-center justify-center bg-black/85 p-4" role="dialog" aria-modal="true" aria-labelledby="ad-block-title">
+          <div className="w-full max-w-xl rounded-2xl border border-[#D8CDBB] bg-[#FFFCF6] p-8 text-center text-[#2C2825] shadow-2xl sm:p-10">
+            <h2 id="ad-block-title" className="text-2xl font-bold sm:text-3xl">Vui lòng tắt phần mềm chặn quảng cáo</h2>
+            <p className="mt-5 text-base leading-7 text-[#6B6357] sm:text-lg sm:leading-8">
+              Vui lòng tắt các phần mềm chặn quảng cáo để tiếp tục đọc. Bạn có thể thử tải lại trang hoặc chờ {adNoticeSeconds} giây để tiếp tục đọc.
+            </p>
+            <button type="button" onClick={() => window.location.reload()} className="mt-7 rounded-lg bg-[#8A642E] px-8 py-3 text-base font-semibold text-white transition-colors hover:bg-[#725124] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#1769AA]">
+              Thử lại
+            </button>
+            <p className="mt-4 text-sm text-[#8C8373]">Tự động tiếp tục sau {adNoticeSeconds} giây</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

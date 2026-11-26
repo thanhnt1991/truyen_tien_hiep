@@ -89,3 +89,25 @@ export async function executeD1<T>(
   }
   return result.results || [];
 }
+// Execute ordered D1 statements in one transaction for idempotent view batches.
+export async function executeD1Batch<T>(
+  batch: Array<{ sql: string; params: Array<string | number | null> }>,
+): Promise<T[][]> {
+  const config = getD1Config();
+  if (!config) throw new Error("Missing D1 configuration");
+  const response = await fetch(
+    `https://api.cloudflare.com/client/v4/accounts/${config.accountId}/d1/database/${config.databaseId}/query`,
+    {
+      method: "POST",
+      headers: { Authorization: `Bearer ${config.token}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ batch }),
+      cache: "no-store",
+    },
+  );
+  if (!response.ok) throw new Error(`D1 batch failed with HTTP ${response.status}`);
+  const data = await response.json() as D1Response<T>;
+  if (!data.success || !data.result?.every(result => result.success)) {
+    throw new Error(`D1 batch failed: ${JSON.stringify(data.errors || [])}`);
+  }
+  return data.result.map(result => result.results || []);
+}

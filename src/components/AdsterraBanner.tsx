@@ -6,9 +6,10 @@ interface AdsterraBannerProps {
   className?: string;
   loadDelayMs?: number;
   loadImmediately?: boolean;
+  onLoadError?: () => void;
 }
 
-export default function AdsterraBanner({ className = "", loadDelayMs = 0, loadImmediately = false }: AdsterraBannerProps) {
+export default function AdsterraBanner({ className = "", loadDelayMs = 0, loadImmediately = false, onLoadError }: AdsterraBannerProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const hasLoadedRef = useRef(false);
@@ -43,6 +44,7 @@ export default function AdsterraBanner({ className = "", loadDelayMs = 0, loadIm
       scriptInvoke.type = "text/javascript";
       scriptInvoke.src = "https://www.highrevenueformat.com/f1385a97a194ae76e78d55e84a245780/invoke.js";
       scriptInvoke.async = true;
+      scriptInvoke.onerror = () => onLoadError?.();
 
       containerRef.current.appendChild(scriptOptions);
       containerRef.current.appendChild(scriptInvoke);
@@ -88,7 +90,7 @@ export default function AdsterraBanner({ className = "", loadDelayMs = 0, loadIm
       observer.disconnect();
       if (timer) clearTimeout(timer);
     };
-  }, [loadDelayMs, loadImmediately]);
+  }, [loadDelayMs, loadImmediately, onLoadError]);
 
   return (
     <div ref={wrapperRef} className={`flex flex-col items-center justify-center my-4 ${className}`}>

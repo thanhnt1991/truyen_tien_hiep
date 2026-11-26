@@ -4,9 +4,10 @@ import React, { useEffect, useRef } from "react";
 
 interface AdsterraNativeBannerProps {
   className?: string;
+  onLoadError?: () => void;
 }
 
-export default function AdsterraNativeBanner({ className = "" }: AdsterraNativeBannerProps) {
+export default function AdsterraNativeBanner({ className = "", onLoadError }: AdsterraNativeBannerProps) {
   const wrapperRef = useRef<HTMLDivElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
@@ -28,6 +29,7 @@ export default function AdsterraNativeBanner({ className = "" }: AdsterraNativeB
       scriptInvoke.type = "text/javascript";
       scriptInvoke.src = "https://bicea.org/21/bd9f7fbaa50e6920e2a26ccc8509de3b";
       scriptInvoke.async = true;
+      scriptInvoke.onerror = () => onLoadError?.();
       scriptInvoke.setAttribute("data-cfasync", "false");
 
       containerRef.current.appendChild(scriptInvoke);
@@ -50,7 +52,7 @@ export default function AdsterraNativeBanner({ className = "" }: AdsterraNativeB
 
     observer.observe(wrapper);
     return () => observer.disconnect();
-  }, []);
+  }, [onLoadError]);
 
   return (
     <div ref={wrapperRef} className={`flex flex-col items-center justify-center my-6 w-full ${className}`}>

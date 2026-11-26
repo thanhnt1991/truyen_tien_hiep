@@ -150,7 +150,7 @@ async function getD1Books() {
 export default async function Home({
   searchParams,
 }: {
-  searchParams?: { page?: string };
+  searchParams?: { page?: string; q?: string };
 }) {
   const requestedPage = Math.max(1, Number(searchParams?.page || "1") || 1);
   const [supabaseBooks, d1Books] = await Promise.all([
@@ -228,7 +228,7 @@ export default async function Home({
 
       <RecentReading />
 
-      {requestedPage === 1 && recommendations.length > 0 && (
+      {requestedPage === 1 && !searchParams?.q?.trim() && recommendations.length > 0 && (
         <DailyBookPicks books={recommendations} />
       )}
 

@@ -29,6 +29,7 @@ interface ChapterNavItem {
 const RECENT_READING_KEY = 'tang-kinh-cac:recent-reading';
 const RECENT_READING_LIMIT = 2;
 const TOC_PAGE_SIZE = 100;
+const READER_SETTINGS_KEY = 'tien-hiep-lau:reader-settings';
 const VIEW_TRACKING_KEY = 'tien-hiep-lau:tracked-book-views';
 const VIEW_TRACKING_INTERVAL_MS = 30 * 60 * 1000;
 
@@ -45,6 +46,32 @@ export default function ChapterReader({
   const pathname = usePathname();
   const [fontSize, setFontSize] = useState<number>(19); // Default 19px for super comfortable reading
   const [theme, setTheme] = useState<'parchment' | 'dark' | 'white'>('parchment');
+
+  useEffect(() => {
+    try {
+      const saved = window.sessionStorage.getItem(READER_SETTINGS_KEY);
+      if (!saved) return;
+      const settings = JSON.parse(saved);
+      if (Number.isInteger(settings.fontSize) && settings.fontSize >= 15 && settings.fontSize <= 28) {
+        setFontSize(settings.fontSize);
+      }
+      if (settings.theme === 'parchment' || settings.theme === 'white' || settings.theme === 'dark') {
+        setTheme(settings.theme);
+      }
+    } catch {
+      // Keep defaults when storage is unavailable or contains invalid data.
+    }
+  }, []);
+
+  function updateReaderSettings(nextFontSize: number, nextTheme: 'parchment' | 'dark' | 'white') {
+    setFontSize(nextFontSize);
+    setTheme(nextTheme);
+    try {
+      window.sessionStorage.setItem(READER_SETTINGS_KEY, JSON.stringify({ fontSize: nextFontSize, theme: nextTheme }));
+    } catch {
+      // Reading controls still work when session storage is unavailable.
+    }
+  }
   const [loadingChapter, setLoadingChapter] = useState<number | null>(null);
   const [scrollProgress, setScrollProgress] = useState(0);
   const [showToc, setShowToc] = useState(false);
@@ -367,7 +394,7 @@ export default function ChapterReader({
         <div className="flex items-center gap-2">
           <span className="text-[#A69C88]">Cỡ chữ:</span>
           <button
-            onClick={() => setFontSize((prev) => Math.max(15, prev - 2))}
+            onClick={() => updateReaderSettings(Math.max(15, fontSize - 2), theme)}
             className="w-7 h-7 rounded bg-[#342E27] hover:bg-[#C69C4E] hover:text-[#181D27] font-bold transition-all"
             title="Giảm cỡ chữ"
           >
@@ -375,7 +402,7 @@ export default function ChapterReader({
           </button>
           <span className="font-bold text-[#D8B45F] w-6 text-center">{fontSize}</span>
           <button
-            onClick={() => setFontSize((prev) => Math.min(28, prev + 2))}
+            onClick={() => updateReaderSettings(Math.min(28, fontSize + 2), theme)}
             className="w-7 h-7 rounded bg-[#342E27] hover:bg-[#C69C4E] hover:text-[#181D27] font-bold transition-all"
             title="Tăng cỡ chữ"
           >
@@ -387,7 +414,7 @@ export default function ChapterReader({
         <div className="flex items-center gap-2">
           <span className="text-[#A69C88]">Nền:</span>
           <button
-            onClick={() => setTheme('parchment')}
+            onClick={() => updateReaderSettings(fontSize, 'parchment')}
             className={`px-2.5 py-1 rounded border text-[11px] font-medium transition-all ${
               theme === 'parchment' ? 'bg-[#F4EFE6] text-[#2C2825] border-[#C69C4E]' : 'bg-[#342E27] text-[#B8AE9C] border-transparent'
             }`}
@@ -395,7 +422,7 @@ export default function ChapterReader({
             Giấy Cổ
           </button>
           <button
-            onClick={() => setTheme('white')}
+            onClick={() => updateReaderSettings(fontSize, 'white')}
             className={`px-2.5 py-1 rounded border text-[11px] font-medium transition-all ${
               theme === 'white' ? 'bg-white text-black border-white' : 'bg-[#342E27] text-[#B8AE9C] border-transparent'
             }`}
@@ -403,7 +430,7 @@ export default function ChapterReader({
             Sáng
           </button>
           <button
-            onClick={() => setTheme('dark')}
+            onClick={() => updateReaderSettings(fontSize, 'dark')}
             className={`px-2.5 py-1 rounded border text-[11px] font-medium transition-all ${
               theme === 'dark' ? 'bg-[#181D27] text-[#D4AF37] border-[#D4AF37]' : 'bg-[#342E27] text-[#B8AE9C] border-transparent'
             }`}
